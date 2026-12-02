@@ -233,7 +233,7 @@ final class ActivityFeedModel {
             try await loadActivityTypes(session: session)
             let result = try await LeadTagsLoader(client: session.makeClient()).load(
                 for: item, typeNames: activityTypeNames, timeZone: parisTimeZone, myEmail: session.myEmail,
-                ownerName: userName(item.activity.ownerID))
+                ownerName: userName(item.activity.ownerID), checkMail: true)
             guard !Task.isCancelled else { return }
             store(result, for: item.id)
         } catch {

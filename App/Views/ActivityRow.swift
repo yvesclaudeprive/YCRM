@@ -62,7 +62,7 @@ struct ActivityRow: View {
                 buttonRow(.mails, unavailable: false) { // « Auto mail » est toujours possible.
                     chip("Nouveau\nmail", icon: "envelope.fill", action: .newMail, row: .mails, disabledReason: emailReason)
                     chip("Répondre\ndernier mail", icon: "arrowshape.turn.up.left.fill", action: .replyMail, row: .mails,
-                         disabledReason: personReason ?? busyReason)
+                         disabledReason: personReason ?? mailReason ?? busyReason)
                     chip("Auto\nmail", icon: "paperplane.fill", action: .mailToSelf, row: .mails, disabledReason: nil)
                     chip("Créer\nun RDV", icon: "calendar.badge.plus", action: .createMeeting, row: .mails,
                          disabledReason: emailReason)
@@ -425,6 +425,13 @@ struct ActivityRow: View {
 
     private var emailReason: String? {
         item.emailAddresses.isEmpty ? "Aucune adresse e-mail pour ce contact dans Pipedrive." : nil
+    }
+
+    /// Aucun e-mail échangé avec le contact (vérifié avec les étiquettes) : « Répondre dernier mail » grisé (demande
+    /// d'Yves du 02/12/2026).
+    private var mailReason: String? {
+        guard let tags, tags.lastMailChecked, tags.lastMail == nil else { return nil }
+        return "Aucun échange par e-mail avec ce contact dans Pipedrive : il n'y a pas de mail auquel répondre."
     }
 
     private var personReason: String? {

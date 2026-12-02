@@ -28,6 +28,10 @@ public struct LeadTags: Hashable, Sendable {
     public private(set) var lastAction: LastAction?
     /// Vrai une fois la dernière action cherchée (même si aucune n'a été trouvée).
     public private(set) var lastActionChecked = false
+    /// Dernier e-mail entre moi et le contact (bouton « Répondre dernier mail ») ; nil s'il n'y en a pas.
+    public private(set) var lastMail: MailHint?
+    /// Vrai une fois le dernier e-mail cherché : sans échange, le bouton est grisé (demande d'Yves du 02/12/2026).
+    public private(set) var lastMailChecked = false
 
     public init(quotes: [QuoteSent], firstCallToDo: Bool, signature: SignatureEvidence? = nil, signing: [QuoteSent] = [],
                 analysis: QuoteAnalysis? = nil, access: [QuoteSent] = [], toDo: [QuoteSent] = [],
@@ -63,6 +67,16 @@ public struct LeadTags: Hashable, Sendable {
                               meetings: UpcomingMeeting.upcoming(meetings + more, now: now, timeZone: timeZone))
         result.lastAction = lastAction
         result.lastActionChecked = lastActionChecked
+        result.lastMail = lastMail
+        result.lastMailChecked = lastMailChecked
+        return result
+    }
+
+    /// Les mêmes étiquettes avec le dernier e-mail cherché (nil : aucun échange par e-mail avec le contact).
+    public func with(lastMail mail: MailHint?) -> LeadTags {
+        var result = self
+        result.lastMail = mail
+        result.lastMailChecked = true
         return result
     }
 
@@ -463,8 +477,10 @@ public struct LeadTagsLoader: Sendable {
     /// `myEmail` : mon adresse, dont le domaine désigne l'agence (e-mails de devis et de signature) ; sans elle,
     /// les e-mails de l'affaire ne sont pas lus.
     /// `ownerName` : nom de l'utilisateur à qui l'alerte est attribuée (« Dernière action » : ses appels Aircall seulement).
+    /// `checkMail` : cherche aussi le dernier e-mail avec le contact (bouton « Répondre dernier mail » grisé sans échange).
     public func load(for item: ActivityItem, typeNames: [String: String], timeZone: TimeZone,
-                     now: Date = Date(), myEmail: String? = nil, ownerName: String? = nil) async throws -> LeadTags {
+                     now: Date = Date(), myEmail: String? = nil, ownerName: String? = nil,
+                     checkMail: Bool = false) async throws -> LeadTags {
         let dealID = item.activity.dealID
         let personID = item.person?.id ?? item.activity.personID
         guard dealID != nil || personID != nil else { return .none }
@@ -476,8 +492,22 @@ public struct LeadTagsLoader: Sendable {
         // Dernière action : activités terminées de l'affaire et du contact (déjà lues pour les étiquettes, sinon lues ici ;
         // une erreur n'empêche pas les étiquettes).
         let activities = ((try? await done.deal()) ?? []) + ((try? await done.person()) ?? [])
-        return tags.with(lastAction: LastAction.latest(in: activities, typeNames: typeNames, ownerID: item.activity.ownerID,
-                                                       ownerName: ownerName, now: now))
+        var result = tags.with(lastAction: LastAction.latest(in: activities, typeNames: typeNames,
+                                                             ownerID: item.activity.ownerID, ownerName: ownerName, now: now))
+        if checkMail {
+            if let personID, !item.emailAddresses.isEmpty {
+                do {
+                    let mail = try await client.lastMail(personID: personID,
+                                                         clientEmails: item.emailAddresses.map(\.address), myEmail: myEmail)
+                    result = result.with(lastMail: mail)
+                } catch {
+                    // Erreur réseau : on ne sait pas, le bouton reste actif (la recherche est refaite au toucher).
+                }
+            } else {
+                result = result.with(lastMail: nil)
+            }
+        }
+        return result
     }
 
     func computeTags(for item: ActivityItem, dealID: Int?, personID: Int?, done: DoneActivities,

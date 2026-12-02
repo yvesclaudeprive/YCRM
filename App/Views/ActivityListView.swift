@@ -978,34 +978,25 @@ struct ActivityListView: View {
         do {
             guard let hint = try await session.makeClient().lastMail(
                 personID: personID, clientEmails: item.emailAddresses.map(\.address), myEmail: session.myEmail) else {
-                showError("Aucun e-mail entre vous et ce contact dans Pipedrive.")
+                showError("Aucun échange par e-mail avec ce contact dans Pipedrive : il n'y a pas de mail auquel répondre.")
                 return
             }
-            let fallback = replyDraftURL(subject: hint.subject, item: item)
+            // Toujours le fil existant, jamais un nouveau mail (demande d'Yves du 02/12/2026).
             guard let threadID = hint.gmailMessageID,
                   let url = ActionLinks.superhumanThread(account: session.myEmail, threadID: threadID,
                                                          template: session.superhumanTemplate) else {
-                // Fil Gmail introuvable à coup sûr (fil commencé par moi) : réponse prête « Re: sujet » au contact.
-                open(fallback, failure: "Impossible d'ouvrir le dernier e-mail.")
-                if fallback != nil { show(Toast(message: "Réponse « Re: \(hint.subject) » prête dans Superhuman.")) }
+                // Fil impossible à repérer depuis Pipedrive (il commence par un transfert ou un mail absent de
+                // Pipedrive) : le sujet est copié pour le retrouver dans la recherche de Superhuman.
+                InstalledApps.copyToClipboard(hint.subject)
+                open(ActionLinks.superhumanHome(account: session.myEmail, template: session.superhumanTemplate),
+                     failure: "Superhuman n'a pas pu s'ouvrir.")
+                show(Toast(message: "Sujet « \(hint.subject) » copié : collez-le dans la recherche de Superhuman."))
                 return
             }
-            openURL(url) { accepted in
-                if !accepted {
-                    Task { @MainActor in open(fallback, failure: "Impossible d'ouvrir le dernier e-mail.") }
-                }
-            }
+            open(url, failure: "Superhuman n'a pas pu s'ouvrir.")
         } catch {
             showError(error.localizedDescription)
         }
-    }
-
-    /// Secours : brouillon « Re: <sujet> » adressé au contact.
-    private func replyDraftURL(subject: String, item: ActivityItem) -> URL? {
-        guard let address = item.emailAddresses.first?.address else { return nil }
-        let trimmed = subject.trimmingCharacters(in: .whitespaces)
-        let reply = trimmed.lowercased().hasPrefix("re:") ? trimmed : "Re: \(trimmed)"
-        return ActionLinks.mailto(to: address, subject: reply)
     }
 }
 

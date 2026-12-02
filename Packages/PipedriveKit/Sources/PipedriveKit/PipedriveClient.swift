@@ -297,19 +297,32 @@ public struct PipedriveClient: Sendable {
         guard let chosen = messages.first(where: { Self.isBetweenMeAndClient($0, clientEmails: clientEmails, myEmail: myEmail) }),
               let latest = MailHint(message: chosen) else { return nil }
         guard let threadID = latest.pipedriveThreadID else {
-            // Message seul : son identifiant est celui du fil s'il vient du client.
-            return Self.isFrom(chosen, address: myEmail) ? latest.withoutGmailID : latest
+            // Message seul : son identifiant est celui du fil s'il ouvre le fil (ni réponse ni transfert).
+            return Self.isThreadRoot(chosen, among: messages) ? latest : latest.withoutGmailID
         }
         guard let thread = try? await send("GET", "/api/v1/mailbox/mailThreads/\(threadID)/mailMessages") else {
             return latest.withoutGmailID
         }
         let threadMessages = thread["data"].arrayValue ?? []
+        // Identifiant du fil Gmail = celui de son 1er message, s'il ouvre vraiment le fil (retour d'Yves du 02/12/2026 :
+        // un fil commencé par moi s'ouvrait en nouveau mail alors que son identifiant est bon).
         guard let oldest = threadMessages.min(by: { ($0["message_time"].stringValue ?? "") < ($1["message_time"].stringValue ?? "") }),
-              !Self.isFrom(oldest, address: myEmail) else {
+              Self.isThreadRoot(oldest, among: messages) else {
             return latest.withoutGmailID
         }
         let threadGmailID = MailHint.gmailID(fromStoragePath: oldest["s3_bucket_path"].stringValue ?? oldest["body_url"].stringValue)
         return MailHint(subject: latest.subject, pipedriveThreadID: threadID, gmailMessageID: threadGmailID)
+    }
+
+    /// Le message ouvre-t-il son fil ? Objet sans « RE: » / « Fwd: », et pas d'« In-Reply-To » (lu sur le message, ou sur
+    /// sa copie dans les e-mails du contact, qui le donnent).
+    static func isThreadRoot(_ json: JSONValue, among personMessages: [JSONValue]) -> Bool {
+        func body(_ value: JSONValue) -> JSONValue { value["data"].isNull ? value : value["data"] }
+        let data = body(json)
+        let copy = data["id"].intValue.flatMap { id in personMessages.map(body).first { $0["id"].intValue == id } }
+        let inReplyTo = data["in_reply_to"].stringValue ?? copy?["in_reply_to"].stringValue
+        let subject = data["subject"].stringValue ?? copy?["subject"].stringValue
+        return MailHint.isThreadRoot(subject: subject, inReplyTo: inReplyTo)
     }
 
     /// Message envoyé depuis cette adresse (champ « from »).

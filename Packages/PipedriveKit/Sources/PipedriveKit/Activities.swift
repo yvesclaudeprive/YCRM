@@ -482,6 +482,17 @@ public struct MailHint: Hashable, Sendable {
         MailHint(subject: subject, pipedriveThreadID: pipedriveThreadID, gmailMessageID: nil)
     }
 
+    /// Premier message d'un fil Gmail (et non une réponse ou un transfert) : son identifiant Gmail est celui du fil
+    /// (vérifié le 02/12/2026 sur un fil commencé par moi depuis Superhuman ; exception connue : un mail que j'ai
+    /// programmé, dont Gmail garde l'identifiant du brouillon). Un « RE: » ou un « Fwd: » (ou un « In-Reply-To ») veut
+    /// dire que le vrai début du fil manque dans Pipedrive : identifiant inconnu.
+    public static func isThreadRoot(subject: String?, inReplyTo: String?) -> Bool {
+        if let inReplyTo, !inReplyTo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
+        guard let subject else { return false }
+        let prefix = #"^\s*(re|tr|fw|fwd|aw|wg|rv|sv|antw|ref)\s*(\[\d+\])?\s*:"#
+        return subject.range(of: prefix, options: [.regularExpression, .caseInsensitive]) == nil
+    }
+
     /// Pipedrive stocke le corps sous « …/<id Gmail>/body » : on en extrait l'identifiant (16 caractères hexadécimaux).
     public static func gmailID(fromStoragePath path: String?) -> String? {
         guard let path else { return nil }

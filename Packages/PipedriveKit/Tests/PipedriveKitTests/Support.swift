@@ -140,8 +140,8 @@ enum Fixtures {
 
     static let threadMails = """
     {"success":true,"data":[
-      {"id":901,"message_time":"2026-10-28T18:40:30.000Z","body_url":"https://cdn.example.com/1-2/abc/1e00000000000def/body?Expires=1&Signature=x"},
-      {"id":900,"message_time":"2026-11-06T08:34:46.000Z","s3_bucket_path":"1-2/abc/1f00000000000abc/body"}
+      {"id":901,"subject":"Votre projet","message_time":"2026-10-28T18:40:30.000Z","body_url":"https://cdn.example.com/1-2/abc/1e00000000000def/body?Expires=1&Signature=x"},
+      {"id":900,"subject":"Re: Votre projet","message_time":"2026-11-06T08:34:46.000Z","s3_bucket_path":"1-2/abc/1f00000000000abc/body"}
     ]}
     """
 }
