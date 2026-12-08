@@ -237,6 +237,8 @@ final class DebriefEditorController {
                 _ = self?.textView?.resignFirstResponder()
             }
         })
+        // Bouton de validation en orange (demande d'Yves du 08/12/2026), comme « Enregistrer ».
+        done.tintColor = .systemOrange
         toolbar.items = [UIBarButtonItem(customView: outdent), UIBarButtonItem(customView: indent),
                          UIBarButtonItem(customView: bold), .flexibleSpace(), done]
         toolbar.sizeToFit()

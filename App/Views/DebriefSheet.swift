@@ -54,10 +54,13 @@ struct DebriefSheet: View {
                     if saving {
                         ProgressView()
                     } else {
+                        // Orange quand le compte rendu peut être enregistré (demande d'Yves du 08/12/2026).
                         Button("Enregistrer") {
                             Task { await submit() }
                         }
                         .fontWeight(.bold)
+                        .buttonStyle(.borderedProminent)
+                        .tint(.orange)
                         .disabled(!editor.hasContent)
                     }
                 }
