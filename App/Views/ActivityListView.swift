@@ -62,6 +62,8 @@ struct ActivityListView: View {
     @State private var claudeNote: ActivityItem?
     /// Fenêtre « Modifier le score » (bloc glissé vers la droite).
     @State private var scoreItem: ActivityItem?
+    /// Fenêtre « Autres contacts » (bloc glissé vers la droite).
+    @State private var otherContacts: OtherContactsRequest?
     @State private var rescheduleRequest: RescheduleRequest?
     /// Fenêtre « Debrief call » ouverte ; une fois le compte rendu enregistré, « Décaler l'alerte » s'ouvre ensuite.
     @State private var debriefItem: ActivityItem?
@@ -81,7 +83,8 @@ struct ActivityListView: View {
     @State private var scrollTarget: Int?
     @State private var highlightedID: Int?
 
-    private enum CallChannel {
+    /// Façon de joindre un numéro (aussi utilisée par la fenêtre « Autres contacts »).
+    enum CallChannel {
         case phone, onoff, aircall, whatsapp, sms
     }
 
@@ -199,6 +202,17 @@ struct ActivityListView: View {
                 Task { await sendNoteForClaude(text, for: item) }
             }
         }
+        .sheet(item: $otherContacts) { request in
+            OtherContactsSheet(request: request, whatsappInstalled: whatsappInstalled,
+                               contact: { channel, number in call(channel, number) },
+                               mail: { address in
+                                   open(ActionLinks.mailto(to: address), failure: "Aucune app de messagerie n'a pu s'ouvrir.")
+                               },
+                               openPerson: { id in
+                                   open(ActionLinks.pipedrivePerson(domain: session.companyDomain, id: id),
+                                        failure: "La fiche Pipedrive n'a pas pu s'ouvrir.")
+                               })
+        }
         .sheet(item: $scoreItem) { item in
             ScoreSheet(item: item) { value in
                 await saveScore(value, for: item)
@@ -263,6 +277,11 @@ struct ActivityListView: View {
                         }
                         Button("Analyse des devis", systemImage: "doc.text.magnifyingglass") {
                             handle(.showQuotes, for: item)
+                        }
+                        if item.orgID != nil {
+                            Button("Autres contacts", systemImage: "person.2") {
+                                showOtherContacts(for: item)
+                            }
                         }
                         if item.deal != nil {
                             Button("Modifier le score", systemImage: "slider.horizontal.3") {
@@ -803,6 +822,12 @@ struct ActivityListView: View {
                 handle(.noteForClaude, for: item)
             },
         ]
+        // Contacts de la société, avec tous leurs boutons pour les joindre (demande d'Yves du 08/12/2026).
+        if item.orgID != nil {
+            actions.append(SwipeAction(title: "Autres\ncontacts", icon: "person.2.fill", color: .orange) {
+                showOtherContacts(for: item)
+            })
+        }
         // Score de l'affaire (demande d'Yves du 25/11/2026) : saisi à la main (verrouillé), et, s'il l'est déjà,
         // retour en automatique en un clic.
         if item.deal != nil {
@@ -816,6 +841,20 @@ struct ActivityListView: View {
             }
         }
         return actions
+    }
+
+    /// « Autres contacts » : les contacts de la société de l'alerte (sans la personne de l'alerte).
+    private func showOtherContacts(for item: ActivityItem) {
+        guard let orgID = item.orgID else {
+            explanation = "Aucune société n'est liée à cette alerte : pas d'autres contacts à proposer."
+            return
+        }
+        let personID = item.person?.id ?? item.activity.personID
+        let client = try? session.makeClient()
+        otherContacts = OtherContactsRequest(organization: item.organizationName) {
+            guard let client else { throw PipedriveError.validation("Connexion Pipedrive à vérifier dans Réglages") }
+            return try await client.persons(organizationID: orgID, excluding: personID)
+        }
     }
 
     /// « Modifier le score » : nouveau score de l'affaire, verrouillé à la main (« Source de la qualification » =

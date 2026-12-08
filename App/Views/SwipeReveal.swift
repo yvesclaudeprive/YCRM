@@ -21,9 +21,16 @@ struct SwipeReveal<Content: View>: View {
     @ViewBuilder let content: Content
 
     @State private var drag: CGFloat = 0
-    /// Plus étroit à partir de 4 boutons (« Modifier le score », « Score auto ») : la carte reste visible.
-    private var buttonWidth: CGFloat { actions.count > 3 ? 70 : 78 }
-    private let pillSize: CGFloat = 52
+    /// Plus étroits à partir de 4 boutons (« Autres contacts », « Modifier le score », « Score auto ») : la carte
+    /// reste visible.
+    private var buttonWidth: CGFloat {
+        switch actions.count {
+        case ...3: return 78
+        case 4: return 70
+        default: return 62
+        }
+    }
+    private var pillSize: CGFloat { actions.count > 4 ? 46 : 52 }
 
     private var revealWidth: CGFloat { CGFloat(actions.count) * buttonWidth }
 
