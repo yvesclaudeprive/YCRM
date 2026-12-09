@@ -13,26 +13,26 @@ struct SwipeAction: Identifiable {
 /// Glisser le bloc vers la droite fait apparaître des boutons à gauche (demande d'Yves du 08/11/2026) ;
 /// glisser vers la gauche ou toucher le bloc referme. Seuls les gestes nettement horizontaux comptent :
 /// le défilement vertical de la liste n'est pas gêné.
-/// Boutons = petites pastilles rondes + libellé, en haut à gauche, façon app Mail (choix d'Yves du 11/11/2026 :
-/// plus de grands boutons sur toute la hauteur) ; toute la colonne sous la pastille reste touchable.
+/// Boutons en **grille** sur toute la hauteur de la carte (demande d'Yves du 09/12/2026 : 4 ou 5 petites pastilles sur
+/// une seule ligne, rien en dessous, surface de clic trop petite) : 2 boutons par ligne au plus, chacun une grande
+/// tuile (pastille + libellé) qui se touche partout ; les lignes se partagent la hauteur de la carte.
 struct SwipeReveal<Content: View>: View {
     let actions: [SwipeAction]
     @Binding var isOpen: Bool
     @ViewBuilder let content: Content
 
     @State private var drag: CGFloat = 0
-    /// Plus étroits à partir de 4 boutons (« Autres contacts », « Modifier le score », « Score auto ») : la carte
-    /// reste visible.
-    private var buttonWidth: CGFloat {
-        switch actions.count {
-        case ...3: return 78
-        case 4: return 70
-        default: return 62
+
+    /// Boutons par ligne : 1 s'il n'y en a que 2, sinon 2.
+    private var columns: Int { actions.count <= 2 ? 1 : 2 }
+    private var revealWidth: CGFloat { columns == 1 ? 120 : 210 }
+    private let spacing: CGFloat = 8
+
+    private var rows: [[SwipeAction]] {
+        stride(from: 0, to: actions.count, by: columns).map {
+            Array(actions[$0..<min($0 + columns, actions.count)])
         }
     }
-    private var pillSize: CGFloat { actions.count > 4 ? 46 : 52 }
-
-    private var revealWidth: CGFloat { CGFloat(actions.count) * buttonWidth }
 
     var body: some View {
         let offset = min(max((isOpen ? revealWidth : 0) + drag, 0), revealWidth + 24)
@@ -47,34 +47,19 @@ struct SwipeReveal<Content: View>: View {
             }
             .offset(x: offset)
             .background(alignment: .leading) {
-                HStack(spacing: 0) {
-                    ForEach(actions) { action in
-                        Button {
-                            close()
-                            action.perform()
-                        } label: {
-                            VStack(spacing: 6) {
-                                Image(systemName: action.icon)
-                                    .font(.system(size: 20, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: pillSize, height: pillSize)
-                                    .background(Circle().fill(action.color.gradient))
-                                    .shadow(color: action.color.opacity(0.35), radius: 6, x: 0, y: 3)
-                                Text(action.title)
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                    .multilineTextAlignment(.center)
-                                    .lineLimit(2)
-                                    .minimumScaleFactor(0.8)
+                VStack(spacing: spacing) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        HStack(spacing: spacing) {
+                            ForEach(row) { action in
+                                tile(action)
                             }
-                            .padding(.top, 14)
-                            .frame(width: buttonWidth)
-                            .frame(maxHeight: .infinity, alignment: .top)
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(PressableStyle())
                     }
                 }
+                .padding(.vertical, 4)
+                .padding(.trailing, spacing)
+                .frame(width: revealWidth)
+                .frame(maxHeight: .infinity)
                 .opacity(offset > 12 ? 1 : 0)
                 .accessibilityHidden(!isOpen)
             }
@@ -84,6 +69,35 @@ struct SwipeReveal<Content: View>: View {
                     Button(action.title, action: action.perform)
                 }
             }
+    }
+
+    /// Une tuile : toute sa surface se touche.
+    private func tile(_ action: SwipeAction) -> some View {
+        Button {
+            close()
+            action.perform()
+        } label: {
+            VStack(spacing: 8) {
+                Image(systemName: action.icon)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background(Circle().fill(action.color.gradient))
+                    .shadow(color: action.color.opacity(0.35), radius: 6, x: 0, y: 3)
+                Text(action.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(action.color.opacity(0.12)))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(action.color.opacity(0.25)))
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(PressableStyle())
     }
 
     private var dragGesture: some Gesture {
