@@ -107,6 +107,32 @@ final class RescheduleTests: XCTestCase {
         let second = try JSONDecoder().decode(JSONValue.self, from: XCTUnwrap(recorded.last?.httpBody))
         XCTAssertEqual(second["due_date"].stringValue, "2026-11-17")
         XCTAssertTrue(second["due_time"].isNull, "sans heure : l'heure est effacée")
+        XCTAssertTrue(second["subject"].isNull, "texte inchangé : pas envoyé")
+    }
+
+    /// Texte de la relance modifié dans la fenêtre « Décaler l'alerte » (demande d'Yves du 09/12/2026).
+    func testRescheduleWithNewText() async throws {
+        XCTAssertNil(Reschedule.changedSubject("Relancer pour le devis ", original: "Relancer pour le devis"))
+        XCTAssertNil(Reschedule.changedSubject("   ", original: "Relancer"), "texte vide : on garde l'ancien")
+        XCTAssertEqual(Reschedule.changedSubject(" Relancer pour la TMA\n", original: "Relancer pour le devis"),
+                       "Relancer pour la TMA")
+
+        let transport = MockTransport([
+            "PATCH /api/v2/activities/42": .init(status: 200, body: #"{"success":true,"data":{"id":42}}"#),
+        ])
+        let client = PipedriveClient(configuration: .init(companyDomain: "test", apiToken: "t"), transport: transport)
+        try await client.rescheduleActivity(id: 42, dueDate: "2026-11-16", dueTime: nil, subject: "Relancer pour la TMA")
+        let recorded = await transport.recorded
+        let sent = try JSONDecoder().decode(JSONValue.self, from: XCTUnwrap(recorded.first?.httpBody))
+        XCTAssertEqual(sent["subject"].stringValue, "Relancer pour la TMA")
+        XCTAssertEqual(sent["due_date"].stringValue, "2026-11-16")
+
+        let activity = Activity(id: 42, subject: "Relancer pour le devis", type: "task", dueDate: "2026-11-10",
+                                dueTime: "08:00", dealID: 100, personID: 200, orgID: nil, done: false, ownerID: 7)
+        let renamed = activity.withSubject("Relancer pour la TMA")
+        XCTAssertEqual(renamed.subject, "Relancer pour la TMA")
+        XCTAssertEqual(renamed.dueTime, "08:00")
+        XCTAssertEqual(renamed.ownerID, 7)
     }
 }
 

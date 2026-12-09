@@ -3,7 +3,8 @@ import PipedriveKit
 
 /// Bouton « Décaler » (demande d'Yves du 09/11/2026) : choisir une nouvelle date pour l'alerte. Choix rapides malins
 /// (jamais le week-end), calendrier pour n'importe quelle date, heure gardée ou modifiable ; « Décaler » modifie
-/// l'échéance dans Pipedrive.
+/// l'échéance dans Pipedrive. Le texte de la relance s'y relit (dépliable) et s'y modifie (demande d'Yves du
+/// 09/12/2026) : le nouveau texte part avec la nouvelle date.
 struct RescheduleSheet: View {
     let item: ActivityItem
     /// Prochain rendez-vous avec le contact : son jour est le premier choix, sélectionné d'office.
@@ -12,8 +13,9 @@ struct RescheduleSheet: View {
     var logged: LoggedAlert? = nil
     /// Supprime l'alerte enregistrée ; vrai si c'est fait (la fenêtre se ferme alors).
     var undoLogged: (() async -> Bool)? = nil
-    /// Jour (AAAA-MM-JJ, Paris) et heure de Paris (« 14:30 ») choisis, nil = sans heure.
-    let confirm: (String, String?) -> Void
+    /// Jour (AAAA-MM-JJ, Paris) et heure de Paris (« 14:30 ») choisis, nil = sans heure ; nouveau texte de la relance
+    /// (nil = inchangé).
+    let confirm: (String, String?, String?) -> Void
     @Environment(\.dismiss) private var dismiss
 
     @State private var choices: [RescheduleChoice] = []
@@ -22,6 +24,11 @@ struct RescheduleSheet: View {
     @State private var hasTime = false
     @State private var time = Date()
     @State private var undoing = false
+    /// Texte de la relance : déplié, en cours de modification.
+    @State private var subject = ""
+    @State private var subjectExpanded = false
+    @State private var editingSubject = false
+    @FocusState private var subjectFocused: Bool
 
     private var today: Date { Calendar.current.startOfDay(for: Date()) }
 
@@ -33,6 +40,7 @@ struct RescheduleSheet: View {
                         loggedBanner(logged)
                     }
                     header
+                    subjectBox
                     quickChoices
                     calendar
                     timeRow
@@ -89,10 +97,6 @@ struct RescheduleSheet: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(item.clientName)
                 .font(.headline)
-            Text(item.activity.subject)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
             if !item.activity.displayDate.isEmpty {
                 Text("Prévue : \(item.activity.displayDate)")
                     .font(.footnote)
@@ -100,6 +104,80 @@ struct RescheduleSheet: View {
             }
         }
     }
+
+    /// Texte de la relance : plié sur 3 lignes (« Voir tout »), bouton « Modifier » ; le nouveau texte est enregistré
+    /// avec la nouvelle date.
+    private var subjectBox: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Texte de la relance")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if editingSubject {
+                    Button("OK") {
+                        editingSubject = false
+                        subjectFocused = false
+                    }
+                    .font(.subheadline.weight(.semibold))
+                } else {
+                    Button {
+                        editingSubject = true
+                        subjectExpanded = true
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(150))
+                            subjectFocused = true
+                        }
+                    } label: {
+                        Label("Modifier", systemImage: "pencil")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                }
+            }
+            .tint(ButtonRowStyle.mails.color)
+            if editingSubject {
+                TextField("Texte de la relance", text: $subject, axis: .vertical)
+                    .lineLimit(2...10)
+                    .focused($subjectFocused)
+                    .font(.body)
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.cardPrimary))
+            } else {
+                Text(subject.isEmpty ? "Sans texte" : subject)
+                    .font(.body)
+                    .foregroundStyle(subject.isEmpty ? .secondary : .primary)
+                    .lineLimit(subjectExpanded ? nil : 3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { subjectExpanded.toggle() }
+                if subject.count > 90 || subject.contains("\n") {
+                    Button(subjectExpanded ? "Réduire" : "Voir tout") { subjectExpanded.toggle() }
+                        .font(.caption.weight(.semibold))
+                        .tint(ButtonRowStyle.mails.color)
+                }
+            }
+            if newSubject != nil {
+                HStack(spacing: 6) {
+                    Image(systemName: "pencil.circle.fill")
+                    Text("Texte modifié : il sera enregistré avec la nouvelle date.")
+                    Spacer(minLength: 4)
+                    Button("Remettre") {
+                        subject = item.activity.subject
+                        editingSubject = false
+                    }
+                    .font(.caption.weight(.semibold))
+                }
+                .font(.caption)
+                .foregroundStyle(ButtonRowStyle.mails.color)
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(ButtonRowStyle.mails.color.opacity(0.08)))
+    }
+
+    /// Nouveau texte de la relance, s'il a été modifié.
+    private var newSubject: String? { Reschedule.changedSubject(subject, original: item.activity.subject) }
 
     private var quickChoices: some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
@@ -154,7 +232,7 @@ struct RescheduleSheet: View {
 
     private var confirmButton: some View {
         Button {
-            confirm(selectedDay, hasTime ? selectedTime : nil)
+            confirm(selectedDay, hasTime ? selectedTime : nil, newSubject)
             dismiss()
         } label: {
             Text("Décaler au \(summary)")
@@ -194,6 +272,7 @@ struct RescheduleSheet: View {
     }
 
     private func setUp() {
+        subject = item.activity.subject
         choices = Reschedule.choices(timeZone: parisTimeZone, meeting: meeting)
         if let first = Reschedule.defaultChoice(choices) {
             selectedChoice = first.id

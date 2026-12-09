@@ -163,8 +163,8 @@ struct ActivityListView: View {
         .sheet(item: $rescheduleRequest) { request in
             let item = request.item
             RescheduleSheet(item: item, meeting: feed.tags[item.id]?.nextMeeting(timeZone: parisTimeZone),
-                            logged: request.logged, undoLogged: undoAction(for: request)) { day, time in
-                Task { await reschedule(item, day: day, parisTime: time) }
+                            logged: request.logged, undoLogged: undoAction(for: request)) { day, time, subject in
+                Task { await reschedule(item, day: day, parisTime: time, subject: subject) }
             }
         }
         .sheet(item: $debriefItem, onDismiss: {
@@ -961,21 +961,27 @@ struct ActivityListView: View {
 
     /// Bouton « Décaler » : nouvelle échéance dans Pipedrive (heure de Paris convertie en UTC), carte déplacée tout de
     /// suite dans la liste, « Annuler » 6 s remet l'ancienne date.
-    private func reschedule(_ item: ActivityItem, day: String, parisTime: String?) async {
+    /// `subject` : nouveau texte de la relance modifié dans la même fenêtre (nil = inchangé).
+    private func reschedule(_ item: ActivityItem, day: String, parisTime: String?, subject: String? = nil) async {
         let old = item.activity
         let due = Reschedule.due(day: day, parisTime: parisTime, timeZone: parisTimeZone)
         busyItemIDs.insert(item.id)
         defer { busyItemIDs.remove(item.id) }
         do {
-            try await session.makeClient().rescheduleActivity(id: old.id, dueDate: due.date, dueTime: due.time)
-            let moved = old.withDue(date: due.date, time: due.time)
+            try await session.makeClient().rescheduleActivity(id: old.id, dueDate: due.date, dueTime: due.time,
+                                                              subject: subject)
+            var moved = old.withDue(date: due.date, time: due.time)
+            if let subject { moved = moved.withSubject(subject) }
             feed.replaceActivity(moved)
-            show(Toast(message: "✅ Alerte décalée au \(moved.displayDate) (\(item.clientName))") {
+            let textNote = subject == nil ? "" : ", texte modifié"
+            show(Toast(message: "✅ Alerte décalée au \(moved.displayDate)\(textNote) (\(item.clientName))") {
                 do {
                     try await session.makeClient().rescheduleActivity(id: old.id, dueDate: old.dueDate ?? due.date,
-                                                                      dueTime: old.dueTime)
+                                                                      dueTime: old.dueTime,
+                                                                      subject: subject == nil ? nil : old.subject)
                     feed.replaceActivity(old)
-                    show(Toast(message: "Date remise au \(old.displayDate)."))
+                    show(Toast(message: subject == nil ? "Date remise au \(old.displayDate)."
+                                                       : "Date et texte remis comme avant."))
                 } catch {
                     showError(error.localizedDescription)
                 }

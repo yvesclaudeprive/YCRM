@@ -149,4 +149,19 @@ public extension Activity {
         Activity(id: id, subject: subject, type: type, dueDate: date, dueTime: time, dealID: dealID, personID: personID,
                  orgID: orgID, done: done, note: note, ownerID: ownerID, addTime: addTime)
     }
+
+    /// La même alerte avec un autre texte (modifié dans la fenêtre « Décaler l'alerte »).
+    func withSubject(_ text: String) -> Activity {
+        Activity(id: id, subject: text, type: type, dueDate: dueDate, dueTime: dueTime, dealID: dealID,
+                 personID: personID, orgID: orgID, done: done, note: note, ownerID: ownerID, addTime: addTime)
+    }
+}
+
+public extension Reschedule {
+    /// Nouveau texte de la relance s'il a changé (espaces en trop retirés) ; nil s'il est identique ou vide.
+    static func changedSubject(_ edited: String, original: String) -> String? {
+        let text = edited.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text != original.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        return text
+    }
 }
