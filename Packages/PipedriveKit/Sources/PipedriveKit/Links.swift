@@ -78,12 +78,6 @@ public enum ActionLinks {
         return URL(string: link)
     }
 
-    /// Superhuman sans fil précis (début du modèle, avant « /thread ») : fil introuvable, on y cherche le sujet copié.
-    public static func superhumanHome(account: String, template: String) -> URL? {
-        let base = template.components(separatedBy: "/thread").first ?? template
-        return URL(string: base.replacingOccurrences(of: "{compte}", with: percentEncode(account, keeping: "@.+-_")))
-    }
-
     public static func pipedriveOrganization(domain: String, id: Int) -> URL? {
         URL(string: "https://\(domain).pipedrive.com/organization/\(id)")
     }

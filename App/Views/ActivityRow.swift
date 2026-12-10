@@ -429,9 +429,12 @@ struct ActivityRow: View {
 
     /// Aucun e-mail échangé avec le contact (vérifié avec les étiquettes) : « Répondre dernier mail » grisé (demande
     /// d'Yves du 02/12/2026).
+    /// Grisé aussi quand l'échange ne peut pas être retrouvé dans Superhuman (demande d'Yves du 10/12/2026 : son début
+    /// manque dans Pipedrive, ex. formulaire du site).
     private var mailReason: String? {
-        guard let tags, tags.lastMailChecked, tags.lastMail == nil else { return nil }
-        return "Aucun échange par e-mail avec ce contact dans Pipedrive : il n'y a pas de mail auquel répondre."
+        guard let tags, tags.lastMailChecked else { return nil }
+        guard let mail = tags.lastMail else { return ReplyMailText.noExchange }
+        return mail.gmailMessageID == nil ? ReplyMailText.threadUnknown : nil
     }
 
     private var personReason: String? {
@@ -800,6 +803,12 @@ extension HistoryKind {
         case .other: return "circle.fill"
         }
     }
+}
+
+/// Explications du bouton « Répondre dernier mail » grisé.
+enum ReplyMailText {
+    static let noExchange = "Aucun échange par e-mail avec ce contact dans Pipedrive : il n'y a pas de mail auquel répondre."
+    static let threadUnknown = "YCRM ne peut pas retrouver cet échange dans Superhuman : il commence par un mail que Pipedrive n'a pas (formulaire du site, transfert…). Écrivez la réponse directement dans Superhuman."
 }
 
 extension ScoreBand {
