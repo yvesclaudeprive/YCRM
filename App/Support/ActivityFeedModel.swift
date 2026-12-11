@@ -51,6 +51,9 @@ final class ActivityFeedModel {
     /// (ou pour toute la liste quand le filtre « Étiquettes » est actif). Gardées 15 min entre deux rechargements.
     private(set) var tags: [Int: LeadTags] = [:]
     private var tagsComputedAt: [Int: Date] = [:]
+    /// Étiquettes à recalculer mais encore affichées en attendant (rechargement « sur place » : les cartes ne changent
+    /// pas de hauteur pendant le calcul, la liste ne bouge pas).
+    private var staleTags: Set<Int> = []
     private var tagsInFlight: Set<Int> = []
     /// Calcul de toutes les étiquettes en cours (nil sinon).
     private(set) var tagsProgress: TagsProgress?
@@ -98,8 +101,11 @@ final class ActivityFeedModel {
 
     /// `fresh` : tirer vers le bas = tout relire, étiquettes comprises (demande d'Yves du 08/11/2026 : pas d'attente
     /// de 15 min après une modification). Les autres rechargements (changement de filtre) gardent les étiquettes récentes.
-    func reload(session: AppSession, fresh: Bool = false) async {
+    /// `keepPlace` : bloc glissé vers la gauche (demande d'Yves du 11/12/2026) : les pages déjà affichées le restent et
+    /// les anciennes étiquettes restent visibles jusqu'au nouveau calcul, pour que la liste ne bouge pas.
+    func reload(session: AppSession, fresh: Bool = false, keepPlace: Bool = false) async {
         guard !isLoading else { return }
+        let shownCount = visibleCount
         isLoading = true
         defer {
             isLoading = false
@@ -114,19 +120,25 @@ final class ActivityFeedModel {
                                               uniquingKeysWith: { first, _ in first })
             items = try await ActivityFeedLoader(client: api).load(ownerIDs: Array(ownerIDs), filter: filter,
                                                                    timeZone: parisTimeZone)
-            visibleCount = Self.pageSize
+            visibleCount = keepPlace ? max(shownCount, Self.pageSize) : Self.pageSize
             history = [:]
             // Étiquettes récentes conservées (évite de tout recalculer à chaque rechargement)…
             let freshSince = fresh ? Date.distantFuture : Date().addingTimeInterval(-Self.tagsLifetime)
-            for (id, date) in tagsComputedAt where date < freshSince {
-                tags[id] = nil
+            func drop(_ id: Int) {
+                if keepPlace && tags[id] != nil {
+                    staleTags.insert(id)
+                } else {
+                    tags[id] = nil
+                }
                 tagsComputedAt[id] = nil
+            }
+            for (id, date) in tagsComputedAt where date < freshSince {
+                drop(id)
             }
             // … sauf si l'analyse de Claude de l'affaire a changé depuis (note traitée, passage de 3h17 / 12h17).
             for item in items {
                 if let old = previousAnalysis[item.id], old != (item.deal?.quoteAnalysis ?? "") {
-                    tags[item.id] = nil
-                    tagsComputedAt[item.id] = nil
+                    drop(item.id)
                 }
             }
             tagsGeneration += 1
@@ -189,6 +201,11 @@ final class ActivityFeedModel {
         if !search.isEmpty, !filteredItems.contains(where: { $0.id == id }), items.contains(where: { $0.id == id }) {
             search = ""
         }
+        return showPage(of: id)
+    }
+
+    /// Affiche les pages nécessaires pour que l'activité soit dans la liste ; faux si elle n'y est plus.
+    func showPage(of id: Int) -> Bool {
         guard let index = filteredItems.firstIndex(where: { $0.id == id }) else { return false }
         if index >= visibleCount {
             visibleCount = (index / Self.pageSize + 1) * Self.pageSize
@@ -226,7 +243,7 @@ final class ActivityFeedModel {
 
     /// Calcule les étiquettes d'une carte (une fois ; erreurs ignorées : pas d'étiquette plutôt qu'un message).
     func loadTags(for item: ActivityItem, session: AppSession) async {
-        guard tags[item.id] == nil, !tagsInFlight.contains(item.id) else { return }
+        guard needsTags(item.id), !tagsInFlight.contains(item.id) else { return }
         tagsInFlight.insert(item.id)
         defer { tagsInFlight.remove(item.id) }
         do {
@@ -241,6 +258,10 @@ final class ActivityFeedModel {
         }
     }
 
+    private func needsTags(_ id: Int) -> Bool {
+        tags[id] == nil || staleTags.contains(id)
+    }
+
     private var activityTypeNames: [String: String] {
         Dictionary(activityTypes.map { ($0.key, $0.name) }, uniquingKeysWith: { first, _ in first })
     }
@@ -248,6 +269,7 @@ final class ActivityFeedModel {
     private func store(_ result: LeadTags, for id: Int) {
         tags[id] = result.adding(meetings: feedMeetings(for: id), timeZone: parisTimeZone)
         tagsComputedAt[id] = Date()
+        staleTags.remove(id)
     }
 
     /// Rendez-vous à venir déjà dans la liste (activités Pipedrive de type rendez-vous, agenda synchronisé) avec la même
@@ -273,7 +295,7 @@ final class ActivityFeedModel {
     }
 
     private func computeAllTags(session: AppSession) async {
-        let pending = items.filter { tags[$0.id] == nil && !tagsInFlight.contains($0.id) }
+        let pending = items.filter { needsTags($0.id) && !tagsInFlight.contains($0.id) }
         guard !pending.isEmpty, let client = try? session.makeClient() else {
             tagsProgress = nil
             return
@@ -367,6 +389,7 @@ final class ActivityFeedModel {
             if sameDeal || samePerson {
                 tags[other.id] = nil
                 tagsComputedAt[other.id] = nil
+                staleTags.remove(other.id)
             }
         }
         tagsGeneration += 1

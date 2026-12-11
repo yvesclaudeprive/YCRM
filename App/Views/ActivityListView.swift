@@ -82,6 +82,9 @@ struct ActivityListView: View {
     /// Alerte touchée dans le widget : la liste défile jusqu'à sa carte, entourée un instant.
     @State private var scrollTarget: Int?
     @State private var highlightedID: Int?
+    /// Bloc glissé vers la gauche : après le rechargement, la liste se recale sur lui, sans animation.
+    @State private var keepPlaceTarget: Int?
+    @State private var reloadingInPlace = false
 
     /// Façon de joindre un numéro (aussi utilisée par la fenêtre « Autres contacts »).
     enum CallChannel {
@@ -95,6 +98,11 @@ struct ActivityListView: View {
                     guard let target else { return }
                     withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(target, anchor: .top) }
                     scrollTarget = nil
+                }
+                .onChange(of: keepPlaceTarget) { _, target in
+                    guard let target else { return }
+                    proxy.scrollTo(target, anchor: .top)
+                    keepPlaceTarget = nil
                 }
         }
         .coordinateSpace(name: Self.scrollSpace)
@@ -252,7 +260,8 @@ struct ActivityListView: View {
                         sectionHeader(icon: "number.circle", text: "Sans score",
                                       count: feed.unscoredCount(upcoming: upcoming))
                     }
-                    SwipeReveal(actions: swipeActions(for: item), isOpen: swipeBinding(for: item)) {
+                    SwipeReveal(actions: swipeActions(for: item), isOpen: swipeBinding(for: item),
+                                onPullLeft: { reloadInPlace(around: item) }) {
                         ActivityRow(
                             item: item,
                             isBusy: busyItemIDs.contains(item.id),
@@ -272,6 +281,9 @@ struct ActivityListView: View {
                             .allowsHitTesting(false)
                     }
                     .contextMenu {
+                        Button("Recharger la liste", systemImage: "arrow.clockwise") {
+                            reloadInPlace(around: item)
+                        }
                         Button("Note pour Claude", systemImage: "bubble.left.and.text.bubble.right") {
                             handle(.noteForClaude, for: item)
                         }
@@ -809,6 +821,34 @@ struct ActivityListView: View {
         )
         feed.invalidateTags(for: item)
         return LoggedAlert(activityID: createdID, label: label)
+    }
+
+    // MARK: Glisser le bloc vers la gauche : recharger sur place
+
+    /// Recharge toute la liste depuis Pipedrive sans remonter en haut (demande d'Yves du 11/12/2026 : alertes décalées
+    /// ailleurs, liste pas à jour). Après le rechargement, la liste se recale sur le bloc glissé (en haut de l'écran),
+    /// ou, s'il n'y est plus (fait, décalé hors filtre), sur le suivant encore présent, sinon le précédent.
+    private func reloadInPlace(around item: ActivityItem) {
+        guard !reloadingInPlace, !feed.isLoading else { return }
+        reloadingInPlace = true
+        let shown = feed.visibleItems.map(\.id)
+        let start = shown.firstIndex(of: item.id) ?? 0
+        let candidates = Array(shown[start...]) + shown[..<start].reversed()
+        show(Toast(message: "Rechargement de la liste…"))
+        Task {
+            await feed.reload(session: session, fresh: true, keepPlace: true)
+            reloadingInPlace = false
+            if let anchor = candidates.first(where: { feed.showPage(of: $0) }) {
+                // Laisse la liste se mettre en place avant de se recaler.
+                try? await Task.sleep(for: .milliseconds(50))
+                keepPlaceTarget = anchor
+            }
+            if let error = feed.errorMessage {
+                show(Toast(message: "Rechargement impossible : \(error)", isError: true))
+            } else {
+                show(Toast(message: "✅ Liste à jour"))
+            }
+        }
     }
 
     // MARK: Glisser le bloc : « Note pour Claude », « Analyse devis »
