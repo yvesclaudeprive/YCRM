@@ -238,6 +238,58 @@ final class ClientTests: XCTestCase {
         XCTAssertNil(unknown?.gmailMessageID)
     }
 
+    /// Fil Gmail ouvert par la réponse du client à une invitation d'agenda (retour d'Yves du 11/12/2026 : bouton grisé à
+    /// tort) : l'invitation n'est jamais arrivée dans ma boîte, le 1er message connu « Re: … » ouvre bien le fil.
+    func testReplyFromClientWhoseOriginNeverReachedMeOpensTheThread() async throws {
+        func mails(parentKnown: Bool) -> String {
+            let parent = parentKnown
+                ? #",{"object":"mailMessage","data":{"id":929,"subject":"Call Alpha / Agence","mail_thread_id":70,"from":[{"email_address":"moi@example.com"}],"to":[{"email_address":"client@example.org"}],"cc":[],"mua_message_id":"<Invit-1@exemple.fr>"}}"#
+                : ""
+            return """
+            {"success":true,"data":[
+              {"object":"mailMessage","data":{"id":932,"subject":"Re: Call Alpha / Agence","mail_thread_id":71,"from":[{"email_address":"moi@example.com"}],"to":[{"email_address":"client@example.org"}],"cc":[],"in_reply_to":"<b@example.com>","s3_bucket_path":"1-2/abc/1b00000000000932/body"}},
+              {"object":"mailMessage","data":{"id":930,"subject":"Re: Call Alpha / Agence","mail_thread_id":71,"from":[{"email_address":"client@example.org"}],"to":[{"email_address":"moi@example.com"}],"cc":[],"in_reply_to":"<invit-1@exemple.fr>","s3_bucket_path":"1-2/abc/1b00000000000930/body"}}\(parent)
+            ]}
+            """
+        }
+        let thread = """
+        {"success":true,"data":[
+          {"id":930,"subject":"Re: Call Alpha / Agence","message_time":"2026-05-20T08:21:25.000Z","from":[{"email_address":"client@example.org"}],"s3_bucket_path":"1-2/abc/1b00000000000930/body"},
+          {"id":931,"subject":"Re: Re: Call Alpha / Agence","message_time":"2026-06-24T06:00:24.000Z","from":[{"email_address":"rappel@exemple.com"}],"s3_bucket_path":"1-2/abc/1b00000000000931/body"},
+          {"id":932,"subject":"Re: Call Alpha / Agence","message_time":"2026-07-02T10:14:07.000Z","from":[{"email_address":"moi@example.com"}],"s3_bucket_path":"1-2/abc/1b00000000000932/body"}
+        ]}
+        """
+        for parentKnown in [false, true] {
+            let transport = MockTransport([
+                "GET /api/v1/persons/200/mailMessages": .init(status: 200, body: mails(parentKnown: parentKnown)),
+                "GET /api/v1/mailbox/mailThreads/71/mailMessages": .init(status: 200, body: thread),
+            ])
+            let hint = try await PipedriveClient(configuration: config, transport: transport)
+                .lastMail(personID: 200, clientEmails: ["client@example.org"], myEmail: "moi@example.com")
+            XCTAssertEqual(hint?.subject, "Re: Call Alpha / Agence")
+            if parentKnown {
+                XCTAssertNil(hint?.gmailMessageID, "le message d'origine est dans ma boîte : le fil commence avant")
+            } else {
+                XCTAssertEqual(hint?.gmailMessageID, "1b00000000000930", "le fil s'ouvre sur la réponse du client")
+            }
+        }
+    }
+
+    func testOpensThread() {
+        let me = "moi@example.com"
+        XCTAssertTrue(MailHint.opensThread(subject: "Devis", inReplyTo: nil, sender: me, myEmail: me))
+        XCTAssertTrue(MailHint.opensThread(subject: "Re: Call", inReplyTo: "<x@exemple.fr>", sender: "client@example.org", myEmail: me))
+        XCTAssertTrue(MailHint.opensThread(subject: "TR: Devis", inReplyTo: nil, sender: "Client@Example.org", myEmail: me),
+                      "transfert reçu du client : nouveau fil dans ma boîte")
+        XCTAssertFalse(MailHint.opensThread(subject: "Re: Call", inReplyTo: "<x@exemple.fr>", sender: "client@example.org",
+                                            myEmail: me, knownMessageIDs: ["<X@exemple.fr>"]))
+        XCTAssertFalse(MailHint.opensThread(subject: "Migration", inReplyTo: "<form@example.com>", sender: me, myEmail: me),
+                       "réponse écrite par moi : le début du fil est dans ma boîte (formulaire du site)")
+        XCTAssertFalse(MailHint.opensThread(subject: "Re: Call", inReplyTo: "<x@exemple.fr>", sender: "collegue@example.com", myEmail: me))
+        XCTAssertFalse(MailHint.opensThread(subject: "Re: Call", inReplyTo: "<x@exemple.fr>", sender: "client@example.org", myEmail: nil))
+        XCTAssertFalse(MailHint.opensThread(subject: nil, inReplyTo: nil, sender: "client@example.org", myEmail: me))
+    }
+
     func testLastMailSentByMeToClient() throws {
         func message(from: String, to: String, cc: String = "") throws -> JSONValue {
             let ccPart = cc.isEmpty ? "" : #"{"email_address":"\#(cc)"}"#

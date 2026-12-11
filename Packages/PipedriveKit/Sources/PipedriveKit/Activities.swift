@@ -493,6 +493,39 @@ public struct MailHint: Hashable, Sendable {
         return subject.range(of: prefix, options: [.regularExpression, .caseInsensitive]) == nil
     }
 
+    /// Le 1er message connu d'un fil est-il celui qui ouvre le fil Gmail (son identifiant est alors celui du fil) ?
+    /// - un message qui n'est ni une réponse ni un transfert : oui (`isThreadRoot(subject:inReplyTo:)`) ;
+    /// - une réponse **reçue d'une personne extérieure à l'agence** (autre domaine que le mien) : oui, si le message
+    ///   auquel elle répond n'est pas dans Pipedrive. Un e-mail de ma boîte échangé avec ce contact y serait : ce message
+    ///   d'origine n'est donc jamais arrivé dans ma boîte (ex. réponse du client à une invitation d'agenda), et Gmail a
+    ///   ouvert le fil avec cette réponse (CMI Media, retour d'Yves du 11/12/2026 : le bouton était grisé à tort) ;
+    /// - une réponse écrite par moi ou un collègue : non, le début du fil est dans ma boîte mais pas dans Pipedrive
+    ///   (ex. formulaire du site : décision d'Yves du 10/12/2026, bouton grisé).
+    public static func opensThread(subject: String?, inReplyTo: String?, sender: String?, myEmail: String?,
+                                   knownMessageIDs: [String] = []) -> Bool {
+        if isThreadRoot(subject: subject, inReplyTo: inReplyTo) { return true }
+        guard subject != nil, isExternal(sender, myEmail: myEmail) else { return false }
+        guard let parent = messageID(inReplyTo) else { return true }
+        return !knownMessageIDs.contains { messageID($0) == parent }
+    }
+
+    /// Adresse d'un autre domaine que le mien (ni moi, ni un collègue).
+    static func isExternal(_ address: String?, myEmail: String?) -> Bool {
+        func domain(_ value: String?) -> String? {
+            guard let value, let at = value.lastIndex(of: "@") else { return nil }
+            let result = value[value.index(after: at)...].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return result.isEmpty ? nil : result
+        }
+        guard let mine = domain(myEmail), let theirs = domain(address) else { return false }
+        return theirs != mine
+    }
+
+    /// « <abc@host> » → « abc@host » (minuscules), nil si vide.
+    static func messageID(_ value: String?) -> String? {
+        let trimmed = (value ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " \t\r\n<>")).lowercased()
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     /// Pipedrive stocke le corps sous « …/<id Gmail>/body » : on en extrait l'identifiant (16 caractères hexadécimaux).
     public static func gmailID(fromStoragePath path: String?) -> String? {
         guard let path else { return nil }

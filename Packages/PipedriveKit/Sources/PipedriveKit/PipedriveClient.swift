@@ -284,13 +284,9 @@ public struct PipedriveClient: Sendable {
     // MARK: E-mails synchronisés
 
     /// Dernier e-mail **du client** ou **envoyé par moi au client** (jamais celui d'un collègue), le plus récent des deux,
-    /// avec l'identifiant Gmail du fil pour Superhuman quand il est sûr.
-    ///
-    /// Gmail donne à un fil l'identifiant de son premier message. C'est sûr quand le fil commence par un message reçu du
-    /// client. Un fil commencé par moi a l'identifiant du **brouillon** (Superhuman écrit d'abord un brouillon, puis
-    /// l'envoie ou le programme), que Pipedrive ne connaît pas : Superhuman s'ouvrait alors sans le mail (retour d'Yves du
-    /// 18/11/2026). Dans ce cas, et si le fil n'a pas pu être lu, pas d'identifiant : l'app ouvre une réponse prête
-    /// (« Re: sujet » au client).
+    /// avec l'identifiant Gmail du fil pour Superhuman quand il est sûr : celui du 1er message du fil dans Pipedrive, si ce
+    /// message ouvre le fil Gmail (`isThreadRoot`). Sinon (début du fil absent de Pipedrive, fil illisible), pas
+    /// d'identifiant : le bouton est grisé (décision d'Yves du 10/12/2026), jamais un nouveau mail.
     public func lastMail(personID: Int, clientEmails: [String], myEmail: String?) async throws -> MailHint? {
         let response = try await send("GET", "/api/v1/persons/\(personID)/mailMessages", query: [
             URLQueryItem(name: "start", value: "0"), URLQueryItem(name: "limit", value: "50"),
@@ -300,7 +296,7 @@ public struct PipedriveClient: Sendable {
               let latest = MailHint(message: chosen) else { return nil }
         guard let threadID = latest.pipedriveThreadID else {
             // Message seul : son identifiant est celui du fil s'il ouvre le fil (ni réponse ni transfert).
-            return Self.isThreadRoot(chosen, among: messages) ? latest : latest.withoutGmailID
+            return Self.isThreadRoot(chosen, among: messages, myEmail: myEmail) ? latest : latest.withoutGmailID
         }
         guard let thread = try? await send("GET", "/api/v1/mailbox/mailThreads/\(threadID)/mailMessages") else {
             return latest.withoutGmailID
@@ -309,22 +305,26 @@ public struct PipedriveClient: Sendable {
         // Identifiant du fil Gmail = celui de son 1er message, s'il ouvre vraiment le fil (retour d'Yves du 02/12/2026 :
         // un fil commencé par moi s'ouvrait en nouveau mail alors que son identifiant est bon).
         guard let oldest = threadMessages.min(by: { ($0["message_time"].stringValue ?? "") < ($1["message_time"].stringValue ?? "") }),
-              Self.isThreadRoot(oldest, among: messages) else {
+              Self.isThreadRoot(oldest, among: messages, myEmail: myEmail) else {
             return latest.withoutGmailID
         }
         let threadGmailID = MailHint.gmailID(fromStoragePath: oldest["s3_bucket_path"].stringValue ?? oldest["body_url"].stringValue)
         return MailHint(subject: latest.subject, pipedriveThreadID: threadID, gmailMessageID: threadGmailID)
     }
 
-    /// Le message ouvre-t-il son fil ? Objet sans « RE: » / « Fwd: », et pas d'« In-Reply-To » (lu sur le message, ou sur
-    /// sa copie dans les e-mails du contact, qui le donnent).
-    static func isThreadRoot(_ json: JSONValue, among personMessages: [JSONValue]) -> Bool {
+    /// Le message ouvre-t-il son fil Gmail ? Objet sans « RE: » / « Fwd: » et pas d'« In-Reply-To » (lus sur le message, ou
+    /// sur sa copie dans les e-mails du contact, qui les donnent) ; ou réponse **reçue d'une personne extérieure** dont le
+    /// message d'origine n'est pas dans Pipedrive (`MailHint.opensThread`).
+    static func isThreadRoot(_ json: JSONValue, among personMessages: [JSONValue], myEmail: String?) -> Bool {
         func body(_ value: JSONValue) -> JSONValue { value["data"].isNull ? value : value["data"] }
         let data = body(json)
-        let copy = data["id"].intValue.flatMap { id in personMessages.map(body).first { $0["id"].intValue == id } }
+        let known = personMessages.map(body)
+        let copy = data["id"].intValue.flatMap { id in known.first { $0["id"].intValue == id } }
         let inReplyTo = data["in_reply_to"].stringValue ?? copy?["in_reply_to"].stringValue
         let subject = data["subject"].stringValue ?? copy?["subject"].stringValue
-        return MailHint.isThreadRoot(subject: subject, inReplyTo: inReplyTo)
+        let sender = (data["from"].arrayValue ?? copy?["from"].arrayValue)?.first?["email_address"].stringValue
+        return MailHint.opensThread(subject: subject, inReplyTo: inReplyTo, sender: sender, myEmail: myEmail,
+                                    knownMessageIDs: known.compactMap { $0["mua_message_id"].stringValue })
     }
 
     /// Message envoyé depuis cette adresse (champ « from »).
