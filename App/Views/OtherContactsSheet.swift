@@ -2,8 +2,8 @@ import SwiftUI
 import PipedriveKit
 
 /// « Autres contacts » du menu qui s'ouvre en glissant le bloc vers la droite (demande d'Yves du 08/12/2026) : les
-/// contacts de la société de l'alerte ; en toucher un ouvre tous ses boutons pour le joindre (appels, WhatsApp, SMS,
-/// mail, fiche Pipedrive).
+/// contacts de la société de l'alerte, chacun avec une pastille téléphone pour l'appeler tout de suite (demande d'Yves
+/// du 11/12/2026) ; en toucher un ouvre tous ses boutons pour le joindre (appels, WhatsApp, SMS, mail, fiche Pipedrive).
 struct OtherContactsRequest: Identifiable {
     let id = UUID()
     let organization: String?
@@ -31,7 +31,15 @@ struct OtherContactsSheet: View {
                     }
                     ForEach(people) { person in
                         NavigationLink(value: person) {
-                            ContactSummaryRow(person: person)
+                            HStack(spacing: 12) {
+                                ContactSummaryRow(person: person)
+                                Spacer(minLength: 0)
+                                QuickCallButton(person: person) { number in
+                                    // La fenêtre se ferme, puis l'appel part (demande d'Yves du 11/12/2026).
+                                    dismiss()
+                                    contact(.phone, number)
+                                }
+                            }
                         }
                     }
                 } else if let error {
@@ -74,6 +82,46 @@ struct OtherContactsSheet: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+/// Petite pastille téléphone au bout de chaque ligne : appel direct (« Appel tel. »), choix du numéro s'il y en a
+/// plusieurs ; rien si le contact n'a pas de numéro. Style « borderless » : toucher la pastille appelle, toucher le
+/// reste de la ligne ouvre toujours les boutons du contact.
+private struct QuickCallButton: View {
+    let person: PersonContact
+    let call: (String) -> Void
+
+    var body: some View {
+        let numbers = person.callableNumbers
+        if numbers.count > 1 {
+            Menu {
+                ForEach(Array(numbers.enumerated()), id: \.offset) { _, number in
+                    Button("\(PhoneNumber.display(number.e164)) · \(number.label)") { call(number.e164) }
+                }
+            } label: {
+                icon
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Appeler \(person.name)")
+        } else if let number = numbers.first {
+            Button {
+                call(number.e164)
+            } label: {
+                icon
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Appeler \(person.name)")
+        }
+    }
+
+    private var icon: some View {
+        Image(systemName: "phone.fill")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 36, height: 36)
+            .background(Circle().fill(ButtonRowStyle.contact.color))
+            .contentShape(Circle())
     }
 }
 
