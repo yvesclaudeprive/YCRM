@@ -35,9 +35,19 @@ public protocol HTTPTransport: Sendable {
 public struct URLSessionTransport: HTTPTransport {
     public init() {}
 
+    /// Session sans cache : l'iPhone ne doit jamais resservir une ancienne réponse de Pipedrive (retour d'Yves du
+    /// 14/12/2026 : après un rechargement, des alertes décalées revenaient à leur ancienne date). La session par
+    /// défaut garde les réponses en cache et peut les réutiliser sans interroger Pipedrive.
+    static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: configuration)
+    }()
+
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         try await withCheckedThrowingContinuation { continuation in
-            let task = URLSession.shared.dataTask(with: request) { data, response, error in
+            let task = Self.session.dataTask(with: request) { data, response, error in
                 if let error {
                     continuation.resume(throwing: error)
                 } else if let http = response as? HTTPURLResponse {
@@ -364,9 +374,9 @@ public struct PipedriveClient: Sendable {
         else { throw PipedriveError.invalidDomain }
         if !query.isEmpty { components.queryItems = query }
         guard let url = components.url else { throw PipedriveError.invalidDomain }
-        var request = URLRequest(url: url)
+        // Toujours relu dans Pipedrive, jamais dans un cache (dates décalées, scores, analyse de Claude).
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.httpMethod = method
-        request.timeoutInterval = 30
         // Jeton dans un en-tête (jamais dans l'URL, qui peut finir dans des journaux).
         request.setValue(configuration.apiToken, forHTTPHeaderField: "x-api-token")
         request.setValue("application/json", forHTTPHeaderField: "Accept")

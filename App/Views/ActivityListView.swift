@@ -82,9 +82,11 @@ struct ActivityListView: View {
     /// Alerte touchée dans le widget : la liste défile jusqu'à sa carte, entourée un instant.
     @State private var scrollTarget: Int?
     @State private var highlightedID: Int?
-    /// Bloc glissé vers la gauche : après le rechargement, la liste se recale sur lui, sans animation.
+    /// Bloc glissé vers la gauche : carte amenée en haut de l'écran si le rechargement l'a repoussée loin.
     @State private var keepPlaceTarget: Int?
     @State private var reloadingInPlace = false
+    /// Hauteur à l'écran des cartes affichées et zone de défilement : la liste reste au point près au même endroit.
+    @State private var listPlace = ListPlace()
 
     /// Façon de joindre un numéro (aussi utilisée par la fenêtre « Autres contacts »).
     enum CallChannel {
@@ -306,7 +308,13 @@ struct ActivityListView: View {
                             }
                         }
                     }
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        proxy.frame(in: .named(Self.scrollSpace)).minY
+                    } action: { top in
+                        listPlace.cardTops[item.id] = top
+                    }
                     .onAppear { feed.loadMoreIfNeeded(after: item) }
+                    .onDisappear { listPlace.cardTops[item.id] = nil }
                     .task(id: feed.tagsGeneration) { await feed.loadTags(for: item, session: session) }
                 }
                 if feed.canLoadMore {
@@ -324,6 +332,7 @@ struct ActivityListView: View {
             .background(GeometryReader { proxy in
                 Color.clear.preference(key: ScrollOffsetKey.self, value: proxy.frame(in: .named(Self.scrollSpace)).minY)
             })
+            .background(ScrollViewFinder(place: listPlace))
         }
     }
 
@@ -825,29 +834,50 @@ struct ActivityListView: View {
 
     // MARK: Glisser le bloc vers la gauche : recharger sur place
 
-    /// Recharge toute la liste depuis Pipedrive sans remonter en haut (demande d'Yves du 11/12/2026 : alertes décalées
-    /// ailleurs, liste pas à jour). Après le rechargement, la liste se recale sur le bloc glissé (en haut de l'écran),
-    /// ou, s'il n'y est plus (fait, décalé hors filtre), sur le suivant encore présent, sinon le précédent.
+    /// Recharge toute la liste depuis Pipedrive sans bouger (demandes d'Yves du 11/12 et du 14/12/2026 : alertes
+    /// décalées ailleurs, liste pas à jour ; surtout ne pas remonter en haut). Une carte affichée qui n'a pas bougé
+    /// (même date, même score), la plus proche du bloc glissé, reste au point près à la même hauteur de l'écran ; les
+    /// cartes dont la date a changé partent à leur nouvelle place. Le message dit ce qui a changé.
     private func reloadInPlace(around item: ActivityItem) {
         guard !reloadingInPlace, !feed.isLoading else { return }
         reloadingInPlace = true
-        let shown = feed.visibleItems.map(\.id)
-        let start = shown.firstIndex(of: item.id) ?? 0
-        let candidates = Array(shown[start...]) + shown[..<start].reversed()
+        let before = feed.items
+        let positions = Dictionary(before.map { ($0.id, ListPosition($0)) }, uniquingKeysWith: { first, _ in first })
+        // Cartes affichées au moment du geste, la plus proche du bloc glissé d'abord.
+        let tops = listPlace.cardTops
+        let origin = tops[item.id] ?? 0
+        let onScreen = tops.sorted { abs($0.value - origin) < abs($1.value - origin) }
         show(Toast(message: "Rechargement de la liste…"))
         Task {
             await feed.reload(session: session, fresh: true, keepPlace: true)
             reloadingInPlace = false
-            if let anchor = candidates.first(where: { feed.showPage(of: $0) }) {
-                // Laisse la liste se mettre en place avant de se recaler.
-                try? await Task.sleep(for: .milliseconds(50))
-                keepPlaceTarget = anchor
+            let after = Dictionary(feed.filteredItems.map { ($0.id, ListPosition($0)) },
+                                   uniquingKeysWith: { first, _ in first })
+            if let anchor = onScreen.first(where: { id, _ in after[id] != nil && after[id] == positions[id] }) {
+                _ = feed.showPage(of: anchor.key)
+                await keepPlace(of: anchor.key, at: anchor.value)
             }
             if let error = feed.errorMessage {
                 show(Toast(message: "Rechargement impossible : \(error)", isError: true))
             } else {
-                show(Toast(message: "✅ Liste à jour"))
+                show(Toast(message: "✅ Liste à jour : \(FeedChanges(before: before, after: feed.items).summary)"))
             }
+        }
+    }
+
+    /// Remet la carte `id` à `top` points du haut de l'écran, une fois la nouvelle liste dessinée.
+    private func keepPlace(of id: Int, at top: CGFloat) async {
+        try? await Task.sleep(for: .milliseconds(60))
+        if listPlace.cardTops[id] == nil || listPlace.scrollView == nil {
+            // Carte repoussée hors de la partie dessinée (beaucoup d'alertes arrivées au-dessus) : on l'amène d'abord
+            // en haut de l'écran, puis on l'ajuste.
+            keepPlaceTarget = id
+            try? await Task.sleep(for: .milliseconds(120))
+        }
+        // Deux passes : la seconde rattrape les cartes du dessus mesurées entre-temps.
+        for pause in [0, 300] {
+            if pause > 0 { try? await Task.sleep(for: .milliseconds(pause)) }
+            guard let current = listPlace.cardTops[id], listPlace.scroll(by: current - top) else { return }
         }
     }
 

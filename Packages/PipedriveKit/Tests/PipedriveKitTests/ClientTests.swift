@@ -37,6 +37,8 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(query(activitiesRequest, "done"), "false")
         XCTAssertEqual(activitiesRequest.value(forHTTPHeaderField: "x-api-token"), "jeton-factice")
         XCTAssertFalse(activitiesRequest.url?.absoluteString.contains("jeton-factice") ?? true)
+        XCTAssertEqual(activitiesRequest.cachePolicy, .reloadIgnoringLocalCacheData,
+                       "toujours relu dans Pipedrive : jamais une ancienne réponse gardée en cache")
         let dealsRequest = try XCTUnwrap(recorded.first { $0.url?.path == "/api/v2/deals" })
         XCTAssertEqual(query(dealsRequest, "ids"), "100,101")
         XCTAssertEqual(query(dealsRequest, "custom_fields"), Fixtures.scoreKey)
@@ -54,6 +56,12 @@ final class ClientTests: XCTestCase {
         let items = try await loader.load(ownerIDs: [7], filter: ActivityDateFilter(from: nil, to: "2026-11-07"), timeZone: paris,
                                           now: Self.seventhNoon)
         XCTAssertEqual(items.map(\.id), [1, 3, 2], "sans score : tri par date")
+    }
+
+    func testTransportNeverKeepsResponsesInCache() {
+        let configuration = URLSessionTransport.session.configuration
+        XCTAssertNil(configuration.urlCache)
+        XCTAssertEqual(configuration.requestCachePolicy, .reloadIgnoringLocalCacheData)
     }
 
     /// 07/11/2026 en début d'après-midi à Paris.
