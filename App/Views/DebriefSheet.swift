@@ -1,10 +1,11 @@
 import SwiftUI
 import PipedriveKit
 
-/// « Debrief call » (demandes d'Yves du 10/11 et du 13/11/2026) : le compte rendu de l'appel s'écrit dans l'app,
+/// « Debrief call » (demandes d'Yves du 10/11, du 13/11 et du 14/12/2026) : le compte rendu de l'appel s'écrit dans l'app,
 /// sans passer par Pipedrive. Chaque retour à la ligne crée une puce ; au-dessus du clavier, « Gauche » / « Droite »
 /// décalent la puce et « Gras » met en gras. « Enregistrer » crée l'activité terminée « Call effectué » avec ce texte
 /// en note (puces, retraits et gras repris au format Pipedrive), puis la fenêtre « Décaler l'alerte » s'ouvre.
+/// Au-dessus du texte, Tél. · Mail · WhatsApp · Aircall · Onoff changent la première ligne (« Je l'ai eu au Onoff et : »…).
 struct DebriefSheet: View {
     let item: ActivityItem
     /// Enregistre le compte rendu dans Pipedrive ; renvoie un message d'erreur, ou nil si c'est fait.
@@ -26,6 +27,7 @@ struct DebriefSheet: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                channelButtons
                 DebriefTextView(controller: editor)
                     .frame(maxWidth: .infinity, minHeight: 200, maxHeight: .infinity)
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -76,6 +78,36 @@ struct DebriefSheet: View {
         .interactiveDismissDisabled(saving)
     }
 
+    /// Tél. · Mail · WhatsApp · Aircall · Onoff : changent la première ligne du compte rendu (demande d'Yves du
+    /// 14/12/2026). Même orange que les boutons d'appel de la carte ; le bouton choisi est plein.
+    private var channelButtons: some View {
+        HStack(spacing: 8) {
+            ForEach(DebriefChannel.allCases, id: \.self) { channel in
+                let selected = editor.channel == channel
+                Button {
+                    editor.setChannel(channel)
+                } label: {
+                    VStack(spacing: 4) {
+                        GlyphIcon(name: channel.icon, size: 17)
+                        Text(channel.label)
+                            .font(.caption2.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .foregroundStyle(selected ? Color.white : ButtonRowStyle.contact.color)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(ButtonRowStyle.contact.color.opacity(selected ? 1 : 0.12)))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableStyle())
+                .disabled(saving)
+                .accessibilityLabel("Je l'ai eu par \(channel.label)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+    }
+
     private func submit() async {
         saving = true
         error = nil
@@ -84,6 +116,19 @@ struct DebriefSheet: View {
             saving = false
         } else {
             dismiss()
+        }
+    }
+}
+
+extension DebriefChannel {
+    /// Icône du bouton : symbole système, ou logo du catalogue (« asset:… »).
+    var icon: String {
+        switch self {
+        case .phone: return "phone.fill"
+        case .mail: return "envelope.fill"
+        case .whatsapp: return "asset:WhatsApp"
+        case .aircall: return "asset:Aircall"
+        case .onoff: return "asset:OnOff"
         }
     }
 }

@@ -10,6 +10,8 @@ import PipedriveKit
 final class DebriefEditorController {
     /// Vrai dès que le compte rendu dit quelque chose en plus de la première ligne (bouton « Enregistrer »).
     private(set) var hasContent = false
+    /// Moyen par lequel le contact a été joint (boutons Tél. / Mail / WhatsApp / Aircall / Onoff au-dessus du texte).
+    private(set) var channel: DebriefChannel = .phone
 
     @ObservationIgnored private weak var textView: UITextView?
     @ObservationIgnored private var boldButton: UIButton?
@@ -48,6 +50,36 @@ final class DebriefEditorController {
 
     func focus() {
         textView?.becomeFirstResponder()
+    }
+
+    /// Bouton de canal touché (demande d'Yves du 14/12/2026) : la première ligne devient « Je l'ai eu au Onoff et : »…
+    /// en gras ; le reste du compte rendu et le curseur ne bougent pas.
+    func setChannel(_ channel: DebriefChannel) {
+        self.channel = channel
+        guard let view = textView else { return }
+        let storage = view.textStorage
+        let edit = channel.headingEdit(in: storage.string)
+        let range = NSRange(location: edit.range.location, length: edit.range.length)
+        guard NSMaxRange(range) <= storage.length else { return }
+        let selection = view.selectedRange
+        let typing = view.typingAttributes
+        let heading = NSMutableAttributedString(string: edit.replacement, attributes: Self.attributes(bold: true))
+        if edit.replacement.hasSuffix("\n") {
+            heading.setAttributes(Self.attributes(bold: false), range: NSRange(location: heading.length - 1, length: 1))
+        }
+        storage.beginEditing()
+        storage.replaceCharacters(in: range, with: heading)
+        storage.endEditing()
+        // Curseur après la première ligne : décalé d'autant ; dans la première ligne : en fin de ligne.
+        let shift = heading.length - range.length
+        if selection.location >= NSMaxRange(range) {
+            view.selectedRange = NSRange(location: selection.location + shift, length: selection.length)
+        } else {
+            view.selectedRange = NSRange(location: min(range.location + heading.length, storage.length), length: 0)
+        }
+        view.typingAttributes = typing
+        view.undoManager?.removeAllActions()
+        textChanged()
     }
 
     /// Le compte rendu, morceau par morceau (gras ou non), pour la note Pipedrive.

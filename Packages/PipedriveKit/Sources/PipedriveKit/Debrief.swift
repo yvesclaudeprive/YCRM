@@ -362,7 +362,7 @@ public enum DebriefTemplate {
     /// Vrai si le compte rendu dit quelque chose en plus de la première ligne et des puces vides.
     public static func hasContent(_ lines: [DebriefLine]) -> Bool {
         lines.contains { line in
-            !line.runs.isEmpty && !Label.matches(line.text, heading)
+            !line.runs.isEmpty && DebriefChannel(heading: line.text) == nil
         }
     }
 
@@ -378,5 +378,50 @@ public enum DebriefTemplate {
     /// Compte rendu sans mise en forme → note HTML.
     public static func html(from text: String) -> String {
         html(from: [DebriefRun(text)])
+    }
+}
+
+/// Moyen par lequel Yves a eu le contact : 5 boutons au-dessus du compte rendu changent sa première ligne
+/// (demande d'Yves du 14/12/2026 : « Je l'ai eu au Onoff et : », « Je l'ai eu au Aircall et : »…).
+public enum DebriefChannel: String, CaseIterable, Sendable {
+    case phone, mail, whatsapp, aircall, onoff
+
+    /// Libellé du bouton.
+    public var label: String {
+        switch self {
+        case .phone: return "Tél."
+        case .mail: return "Mail"
+        case .whatsapp: return "WhatsApp"
+        case .aircall: return "Aircall"
+        case .onoff: return "Onoff"
+        }
+    }
+
+    /// Première ligne du compte rendu (en gras).
+    public var heading: String {
+        switch self {
+        case .phone: return DebriefTemplate.heading
+        case .mail: return "Je l'ai eu par mail et :"
+        case .whatsapp: return "Je l'ai eu sur WhatsApp et :"
+        case .aircall: return "Je l'ai eu au Aircall et :"
+        case .onoff: return "Je l'ai eu au Onoff et :"
+        }
+    }
+
+    /// Canal dont `heading` est la première ligne (casse, accents et espaces ignorés), nil sinon.
+    public init?(heading: String) {
+        guard let channel = Self.allCases.first(where: { Label.matches(heading, $0.heading) }) else { return nil }
+        self = channel
+    }
+
+    /// Texte du compte rendu avec la première ligne de ce canal : remplace la première ligne si c'est celle d'un
+    /// canal, sinon l'ajoute au-dessus (première ligne réécrite à la main). `range` : partie à remplacer, en UTF-16,
+    /// et texte à y mettre (sans le retour à la ligne quand la première ligne est remplacée).
+    public func headingEdit(in text: String) -> (range: DebriefRange, replacement: String) {
+        let firstLine = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+        if DebriefChannel(heading: firstLine) != nil {
+            return (DebriefRange(location: 0, length: firstLine.utf16.count), heading)
+        }
+        return (DebriefRange(location: 0, length: 0), heading + "\n")
     }
 }

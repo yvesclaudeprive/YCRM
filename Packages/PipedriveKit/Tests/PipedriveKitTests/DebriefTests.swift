@@ -240,5 +240,37 @@ final class DebriefTests: XCTestCase {
         XCTAssertFalse(DebriefTemplate.hasContent(DebriefFormat.lines(from: DebriefTemplate.starterRuns)))
         XCTAssertFalse(DebriefTemplate.hasContent("\(heading)\n• \n\t◦ \n"))
         XCTAssertTrue(DebriefTemplate.hasContent(DebriefFormat.lines(from: DebriefTemplate.starterRuns + [DebriefRun("ok")])))
+        XCTAssertFalse(DebriefTemplate.hasContent("Je l'ai eu au Onoff et :\n• "), "première ligne d'un autre canal")
+    }
+
+    func testChannelHeadings() {
+        XCTAssertEqual(DebriefChannel.allCases.map(\.heading), [
+            "Je l'ai eu au téléphone et :", "Je l'ai eu par mail et :", "Je l'ai eu sur WhatsApp et :",
+            "Je l'ai eu au Aircall et :", "Je l'ai eu au Onoff et :",
+        ])
+        XCTAssertEqual(DebriefChannel(heading: "je l'ai eu au  ONOFF et :"), .onoff, "casse et espaces ignorés")
+        XCTAssertNil(DebriefChannel(heading: "Je l'ai eu en visio et :"))
+    }
+
+    func testChannelReplacesOnlyTheFirstLine() {
+        let text = DebriefTemplate.starter + "devis SEO"
+        let edit = DebriefChannel.aircall.headingEdit(in: text)
+        XCTAssertEqual(edit.range, DebriefRange(location: 0, length: heading.utf16.count))
+        XCTAssertEqual(edit.replacement, "Je l'ai eu au Aircall et :")
+        let replaced = (text as NSString).replacingCharacters(in: NSRange(location: edit.range.location,
+                                                                           length: edit.range.length),
+                                                               with: edit.replacement)
+        XCTAssertEqual(replaced, "Je l'ai eu au Aircall et :\n• devis SEO")
+        // Puis retour au téléphone.
+        let back = DebriefChannel.phone.headingEdit(in: replaced)
+        XCTAssertEqual(back.range.length, "Je l'ai eu au Aircall et :".utf16.count)
+        XCTAssertEqual(back.replacement, heading)
+    }
+
+    func testChannelHeadingAddedAboveARewrittenFirstLine() {
+        let edit = DebriefChannel.mail.headingEdit(in: "Rappel demandé\n• lundi")
+        XCTAssertEqual(edit.range, DebriefRange(location: 0, length: 0))
+        XCTAssertEqual(edit.replacement, "Je l'ai eu par mail et :\n")
+        XCTAssertEqual(DebriefChannel.onoff.headingEdit(in: "").replacement, "Je l'ai eu au Onoff et :\n")
     }
 }
